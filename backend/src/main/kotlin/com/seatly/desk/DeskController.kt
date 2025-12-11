@@ -15,7 +15,10 @@ import io.micronaut.serde.annotation.Serdeable
 import jakarta.validation.Valid
 import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.NotNull
+import java.time.DayOfWeek
+import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.LocalTime
 
 @Controller("/desks")
 open class DeskController(
@@ -72,6 +75,25 @@ open class DeskController(
           ),
       )
     val responseBody = BookingResponse.from(created)
+    return HttpResponse.created(responseBody)
+  }
+
+  @Post("{deskId}/bookings/recurring")
+  @Secured(SecurityRule.IS_AUTHENTICATED)
+  open fun createRecurringBooking(
+    authentication: Authentication,
+    @PathVariable deskId: Long,
+    @Body @Valid request: CreateRecurringBookingRequest,
+  ): HttpResponse<RecurringBookingResultResponse> {
+    val result =
+      deskManager.createRecurringBooking(
+        command =
+          request.toCommand(
+            deskId = deskId,
+            userId = authentication.name.toLong(),
+          ),
+      )
+    val responseBody = RecurringBookingResultResponse.from(result)
     return HttpResponse.created(responseBody)
   }
 }
@@ -147,6 +169,7 @@ data class BookingResponse(
   val userId: Long,
   val startAt: LocalDateTime,
   val endAt: LocalDateTime,
+  val seriesId: Long? = null,
 ) {
   companion object {
     fun from(booking: BookingDto): BookingResponse =
@@ -156,6 +179,49 @@ data class BookingResponse(
         userId = booking.userId,
         startAt = booking.startAt,
         endAt = booking.endAt,
+        seriesId = booking.seriesId,
+      )
+  }
+}
+
+@Serdeable
+data class CreateRecurringBookingRequest(
+  @field:NotNull
+  val dayOfWeek: DayOfWeek,
+  @field:NotNull
+  val startDate: LocalDate,
+  @field:NotNull
+  val endDate: LocalDate,
+  @field:NotNull
+  val timeStart: LocalTime,
+  @field:NotNull
+  val timeEnd: LocalTime,
+) {
+  fun toCommand(
+    deskId: Long,
+    userId: Long,
+  ): CreateRecurringBookingCommand =
+    CreateRecurringBookingCommand(
+      deskId = deskId,
+      userId = userId,
+      dayOfWeek = dayOfWeek,
+      startDate = startDate,
+      endDate = endDate,
+      timeStart = timeStart,
+      timeEnd = timeEnd,
+    )
+}
+
+@Serdeable
+data class RecurringBookingResultResponse(
+  val seriesId: Long,
+  val bookings: List<BookingResponse>,
+) {
+  companion object {
+    fun from(dto: RecurringBookingResultDto): RecurringBookingResultResponse =
+      RecurringBookingResultResponse(
+        seriesId = dto.seriesId,
+        bookings = dto.bookings.map { BookingResponse.from(it) },
       )
   }
 }

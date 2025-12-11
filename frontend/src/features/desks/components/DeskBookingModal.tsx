@@ -1,7 +1,9 @@
 import React from "react";
 import {
   type AvailabilitySlot,
+  type DayOfWeek,
   useCreateBookingMutation,
+  useCreateRecurringBookingMutation,
   useDeskAvailabilityQuery,
 } from "@/features/desks/api/deskBookings";
 import type {Desk} from "@/features/desks/api/desks";
@@ -55,6 +57,14 @@ export const DeskBookingModal: React.FC<DeskBookingModalProps> = ({
                                                                   }) => {
   const queryClient = useQueryClient();
   const [selectedDate, setSelectedDate] = React.useState<Date>(() => new Date());
+  const [bookingMode, setBookingMode] = React.useState<"single" | "recurring">("single");
+  const [recurringForm, setRecurringForm] = React.useState({
+    dayOfWeek: "MONDAY" as DayOfWeek,
+    startDate: toDateInputValue(new Date()),
+    endDate: toDateInputValue(new Date(Date.now() + 28 * 24 * 60 * 60 * 1000)), // 4 weeks
+    timeStart: "09:00",
+    timeEnd: "17:00",
+  });
 
   const start = React.useMemo(
     () =>
@@ -93,8 +103,9 @@ export const DeskBookingModal: React.FC<DeskBookingModalProps> = ({
     isError,
     error,
   } = useDeskAvailabilityQuery(desk.id, startAt, endAt);
-  
+
   const bookingMutation = useCreateBookingMutation();
+  const recurringMutation = useCreateRecurringBookingMutation();
   const [bookingError, setBookingError] = React.useState<string | null>(null);
 
   const handleBackgroundClick: React.MouseEventHandler<HTMLDivElement> = (e) => {
@@ -125,6 +136,30 @@ export const DeskBookingModal: React.FC<DeskBookingModalProps> = ({
     } catch (err) {
       const message = err instanceof Error ? err.message : "Unknown error";
       setBookingError(`Could not create booking: ${message}`);
+    }
+  };
+
+  const handleCreateRecurring = async () => {
+    setBookingError(null);
+    try {
+      await recurringMutation.mutateAsync({
+        deskId: desk.id,
+        dayOfWeek: recurringForm.dayOfWeek,
+        startDate: recurringForm.startDate,
+        endDate: recurringForm.endDate,
+        timeStart: recurringForm.timeStart + ":00", // Add seconds
+        timeEnd: recurringForm.timeEnd + ":00",
+      });
+
+      // Refresh availability
+      await queryClient.invalidateQueries({
+        queryKey: ["deskAvailability"],
+      });
+
+      onClose();
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Unknown error";
+      setBookingError(`Could not create recurring booking: ${message}`);
     }
   };
 
@@ -176,29 +211,61 @@ export const DeskBookingModal: React.FC<DeskBookingModalProps> = ({
           Book desk: {desk.name}
         </h2>
 
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: "0.75rem",
-            marginBottom: "0.75rem",
-            fontSize: "0.9rem",
-          }}
-        >
-          <label htmlFor="booking-date" style={{whiteSpace: "nowrap"}}>
-            Date:
-          </label>
-          <input
-            id="booking-date"
-            type="date"
-            value={toDateInputValue(selectedDate)}
-            onChange={handleDateChange}
-            style={{padding: "0.25rem 0.4rem"}}
-          />
-          <span style={{marginLeft: "auto"}}>
-            Showing availability 09:00 – 17:00
-          </span>
+        {/* Booking Mode Toggle */}
+        <div style={{marginBottom: "1rem", display: "flex", gap: "1rem", borderBottom: "1px solid #ddd", paddingBottom: "0.5rem"}}>
+          <button
+            onClick={() => setBookingMode("single")}
+            style={{
+              padding: "0.5rem 1rem",
+              backgroundColor: bookingMode === "single" ? "#007bff" : "#f0f0f0",
+              color: bookingMode === "single" ? "#fff" : "#000",
+              border: "none",
+              borderRadius: "4px",
+              cursor: "pointer",
+            }}
+          >
+            Single Booking
+          </button>
+          <button
+            onClick={() => setBookingMode("recurring")}
+            style={{
+              padding: "0.5rem 1rem",
+              backgroundColor: bookingMode === "recurring" ? "#007bff" : "#f0f0f0",
+              color: bookingMode === "recurring" ? "#fff" : "#000",
+              border: "none",
+              borderRadius: "4px",
+              cursor: "pointer",
+            }}
+          >
+            Recurring (Weekly)
+          </button>
         </div>
+
+        {bookingMode === "single" ? (
+          <>
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: "0.75rem",
+                marginBottom: "0.75rem",
+                fontSize: "0.9rem",
+              }}
+            >
+              <label htmlFor="booking-date" style={{whiteSpace: "nowrap"}}>
+                Date:
+              </label>
+              <input
+                id="booking-date"
+                type="date"
+                value={toDateInputValue(selectedDate)}
+                onChange={handleDateChange}
+                style={{padding: "0.25rem 0.4rem"}}
+              />
+              <span style={{marginLeft: "auto"}}>
+                Showing availability 09:00 – 17:00
+              </span>
+            </div>
 
         {isLoading && <p>Loading availability...</p>}
 
@@ -310,6 +377,115 @@ export const DeskBookingModal: React.FC<DeskBookingModalProps> = ({
               })}
               </tbody>
             </table>
+          </div>
+        )}
+          </>
+        ) : (
+          <div style={{padding: "1rem 0"}}>
+            <h3 style={{marginBottom: "1rem"}}>Create Recurring Booking</h3>
+
+            <div style={{marginBottom: "0.75rem"}}>
+              <label htmlFor="day-of-week" style={{display: "block", marginBottom: "0.25rem"}}>
+                Day of Week:
+              </label>
+              <select
+                id="day-of-week"
+                value={recurringForm.dayOfWeek}
+                onChange={(e) => setRecurringForm({
+                  ...recurringForm,
+                  dayOfWeek: e.target.value as DayOfWeek,
+                })}
+                style={{padding: "0.5rem", width: "100%"}}
+              >
+                <option value="MONDAY">Monday</option>
+                <option value="TUESDAY">Tuesday</option>
+                <option value="WEDNESDAY">Wednesday</option>
+                <option value="THURSDAY">Thursday</option>
+                <option value="FRIDAY">Friday</option>
+                <option value="SATURDAY">Saturday</option>
+                <option value="SUNDAY">Sunday</option>
+              </select>
+            </div>
+
+            <div style={{marginBottom: "0.75rem"}}>
+              <label htmlFor="start-date" style={{display: "block", marginBottom: "0.25rem"}}>
+                Start Date:
+              </label>
+              <input
+                id="start-date"
+                type="date"
+                value={recurringForm.startDate}
+                onChange={(e) => setRecurringForm({
+                  ...recurringForm,
+                  startDate: e.target.value,
+                })}
+                style={{padding: "0.5rem", width: "100%"}}
+              />
+            </div>
+
+            <div style={{marginBottom: "0.75rem"}}>
+              <label htmlFor="end-date" style={{display: "block", marginBottom: "0.25rem"}}>
+                End Date:
+              </label>
+              <input
+                id="end-date"
+                type="date"
+                value={recurringForm.endDate}
+                onChange={(e) => setRecurringForm({
+                  ...recurringForm,
+                  endDate: e.target.value,
+                })}
+                style={{padding: "0.5rem", width: "100%"}}
+              />
+            </div>
+
+            <div style={{marginBottom: "0.75rem"}}>
+              <label htmlFor="time-start" style={{display: "block", marginBottom: "0.25rem"}}>
+                Time Start:
+              </label>
+              <input
+                id="time-start"
+                type="time"
+                value={recurringForm.timeStart}
+                onChange={(e) => setRecurringForm({
+                  ...recurringForm,
+                  timeStart: e.target.value,
+                })}
+                style={{padding: "0.5rem", width: "100%"}}
+              />
+            </div>
+
+            <div style={{marginBottom: "0.75rem"}}>
+              <label htmlFor="time-end" style={{display: "block", marginBottom: "0.25rem"}}>
+                Time End:
+              </label>
+              <input
+                id="time-end"
+                type="time"
+                value={recurringForm.timeEnd}
+                onChange={(e) => setRecurringForm({
+                  ...recurringForm,
+                  timeEnd: e.target.value,
+                })}
+                style={{padding: "0.5rem", width: "100%"}}
+              />
+            </div>
+
+            <button
+              onClick={handleCreateRecurring}
+              disabled={recurringMutation.isPending}
+              style={{
+                padding: "0.75rem 1.5rem",
+                backgroundColor: recurringMutation.isPending ? "#ccc" : "#28a745",
+                color: "#fff",
+                border: "none",
+                borderRadius: "4px",
+                cursor: recurringMutation.isPending ? "not-allowed" : "pointer",
+                width: "100%",
+              }}
+            >
+              {recurringMutation.isPending ? "Creating recurring bookings..." : "Create Recurring Booking"}
+            </button>
           </div>
         )}
 

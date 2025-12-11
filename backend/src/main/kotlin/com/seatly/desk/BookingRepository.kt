@@ -58,4 +58,6 @@ data class Booking(
   val startAt: LocalDateTime = LocalDateTime.now(),
   @Column(name = "end_at", nullable = false)
   val endAt: LocalDateTime = LocalDateTime.now(),
+  @Column(name = "series_id", nullable = true)
+  val seriesId: Long? = null,
 )

@@ -17,6 +17,36 @@ export type CreateBookingInput = {
   endAt: string;
 };
 
+export type DayOfWeek =
+  | "MONDAY"
+  | "TUESDAY"
+  | "WEDNESDAY"
+  | "THURSDAY"
+  | "FRIDAY"
+  | "SATURDAY"
+  | "SUNDAY";
+
+export type CreateRecurringBookingInput = {
+  deskId: number;
+  dayOfWeek: DayOfWeek;
+  startDate: string; // "YYYY-MM-DD"
+  endDate: string; // "YYYY-MM-DD"
+  timeStart: string; // "HH:mm"
+  timeEnd: string; // "HH:mm"
+};
+
+export type RecurringBookingResult = {
+  seriesId: number;
+  bookings: Array<{
+    id: number;
+    deskId: number;
+    userId: number;
+    startAt: string;
+    endAt: string;
+    seriesId: number;
+  }>;
+};
+
 type ApiError = {
   message?: string;
 };
@@ -131,5 +161,56 @@ export function useCreateBookingMutation() {
 
   return useMutation({
     mutationFn: (input: CreateBookingInput) => createBooking(accessToken, input),
+  });
+}
+
+async function createRecurringBooking(
+  accessToken: string | null,
+  input: CreateRecurringBookingInput,
+): Promise<RecurringBookingResult> {
+  if (!accessToken) {
+    throw new Error("Not authenticated");
+  }
+
+  const {deskId, ...body} = input;
+
+  const response = await fetch(
+    `${API_BASE_URL}/desks/${deskId}/bookings/recurring`,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${accessToken}`,
+      },
+      body: JSON.stringify(body),
+    },
+  );
+
+  if (!response.ok) {
+    let errorBody: ApiError | undefined;
+    try {
+      errorBody = (await response.json()) as ApiError;
+    } catch {
+      // ignore parse error
+    }
+
+    const message =
+      errorBody?.message ||
+      (response.status === 401
+        ? "You are not authorized to create recurring bookings."
+        : "Failed to create recurring booking.");
+
+    throw new Error(message);
+  }
+
+  return (await response.json()) as RecurringBookingResult;
+}
+
+export function useCreateRecurringBookingMutation() {
+  const {accessToken} = useAuth();
+
+  return useMutation({
+    mutationFn: (input: CreateRecurringBookingInput) =>
+      createRecurringBooking(accessToken, input),
   });
 }

@@ -1,13 +1,18 @@
 package com.seatly.desk
 
 import jakarta.inject.Singleton
+import jakarta.transaction.Transactional
+import java.time.DayOfWeek
+import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.LocalTime
 import java.time.temporal.ChronoUnit
 
 @Singleton
-class DeskManager(
+open class DeskManager(
   private val deskRepository: DeskRepository,
   private val bookingRepository: BookingRepository,
+  private val bookingSeriesRepository: BookingSeriesRepository,
 ) {
   fun createDesk(command: CreateDeskCommand): DeskDto {
     val desk =
@@ -100,6 +105,95 @@ class DeskManager(
     val savedBooking = bookingRepository.save(booking)
     return BookingDto.from(savedBooking)
   }
+
+  @Transactional
+  open fun createRecurringBooking(command: CreateRecurringBookingCommand): RecurringBookingResultDto {
+    require(command.startDate.isBefore(command.endDate) || command.startDate.isEqual(command.endDate)) {
+      "startDate must not be after endDate"
+    }
+    require(command.timeStart.isBefore(command.timeEnd)) {
+      "timeStart must be before timeEnd"
+    }
+
+    // 1. Calculate all weekly occurrence dates
+    val occurrences =
+      calculateWeeklyOccurrences(
+        dayOfWeek = command.dayOfWeek,
+        startDate = command.startDate,
+        endDate = command.endDate,
+      )
+
+    require(occurrences.isNotEmpty()) {
+      "No occurrences found for the given date range and day of week"
+    }
+
+    // 2. Validate ALL occurrences upfront (all-or-nothing)
+    for (date in occurrences) {
+      val startAt = LocalDateTime.of(date, command.timeStart)
+      val endAt = LocalDateTime.of(date, command.timeEnd)
+
+      if (bookingRepository.existsOverlappingBooking(command.deskId, startAt, endAt)) {
+        throw IllegalStateException(
+          "Desk is already booked on $date from ${command.timeStart} to ${command.timeEnd}",
+        )
+      }
+    }
+
+    // 3. Create series metadata record
+    val series =
+      BookingSeries(
+        userId = command.userId,
+        deskId = command.deskId,
+        recurrenceType = "WEEKLY",
+        startDate = command.startDate,
+        endDate = command.endDate,
+        dayOfWeek = command.dayOfWeek.value,
+        timeStart = command.timeStart,
+        timeEnd = command.timeEnd,
+      )
+    val savedSeries = bookingSeriesRepository.save(series)
+
+    // 4. Create all individual bookings
+    val bookings =
+      occurrences.map { date ->
+        val booking =
+          Booking(
+            deskId = command.deskId,
+            userId = command.userId,
+            startAt = LocalDateTime.of(date, command.timeStart),
+            endAt = LocalDateTime.of(date, command.timeEnd),
+            seriesId = savedSeries.id,
+          )
+        bookingRepository.save(booking)
+      }
+
+    return RecurringBookingResultDto(
+      seriesId = savedSeries.id!!,
+      bookings = bookings.map { BookingDto.from(it) },
+    )
+  }
+
+  private fun calculateWeeklyOccurrences(
+    dayOfWeek: DayOfWeek,
+    startDate: LocalDate,
+    endDate: LocalDate,
+  ): List<LocalDate> {
+    val occurrences = mutableListOf<LocalDate>()
+    var current = startDate
+
+    // Find first occurrence on or after startDate
+    while (current.dayOfWeek != dayOfWeek) {
+      current = current.plusDays(1)
+    }
+
+    // Collect all weekly occurrences that fall within the date range
+    while (!current.isAfter(endDate)) {
+      occurrences.add(current)
+      current = current.plusWeeks(1)
+    }
+
+    return occurrences
+  }
 }
 
 private fun LocalDateTime.roundDownToHalfHour(): LocalDateTime {
@@ -160,6 +254,7 @@ data class BookingDto(
   val userId: Long,
   val startAt: LocalDateTime,
   val endAt: LocalDateTime,
+  val seriesId: Long? = null,
 ) {
   companion object {
     fun from(booking: Booking): BookingDto =
@@ -169,6 +264,22 @@ data class BookingDto(
         userId = booking.userId,
         startAt = booking.startAt,
         endAt = booking.endAt,
+        seriesId = booking.seriesId,
       )
   }
 }
+
+data class CreateRecurringBookingCommand(
+  val deskId: Long,
+  val userId: Long,
+  val dayOfWeek: DayOfWeek,
+  val startDate: LocalDate,
+  val endDate: LocalDate,
+  val timeStart: LocalTime,
+  val timeEnd: LocalTime,
+)
+
+data class RecurringBookingResultDto(
+  val seriesId: Long,
+  val bookings: List<BookingDto>,
+)
